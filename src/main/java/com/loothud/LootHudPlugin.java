@@ -29,9 +29,11 @@ import net.runelite.client.ui.NavigationButton;
 import net.runelite.client.ui.overlay.OverlayManager;
 import net.runelite.http.api.loottracker.LootRecordType;
 import net.runelite.client.util.ImageUtil;
+import java.io.IOException;
 @Slf4j
 @PluginDescriptor(
         name = "Loot HUD",
+        internalName = "loot-display",
         description = "A fully customizable loot overlay displaying NPC kill counts and cumulative item quantities in real time."
 )
 public class LootHudPlugin extends Plugin
@@ -93,6 +95,7 @@ public class LootHudPlugin extends Plugin
         active = true;
 
         lootOverlay.setPlugin(this);
+        lootOverlay.startImages();
         overlayManager.add(lootOverlay);
 
         lootPanel = new LootPanel(
@@ -113,13 +116,14 @@ public class LootHudPlugin extends Plugin
 
         clientThread.invokeLater(this::loadHistoricalLoot);
 
-        log.info("Detailed Loot Tracker started!");
+        log.debug("Detailed Loot Tracker started!");
     }
 
     @Override
     protected void shutDown() throws Exception
     {
         active = false;
+        lootOverlay.stopImages();
 
         overlayManager.remove(lootOverlay);
 
@@ -279,7 +283,7 @@ public class LootHudPlugin extends Plugin
 
         loadedProfile = profile;
 
-        log.info(
+        log.debug(
                 "Historical loot imported from {} NPCs",
                 killCounts.size()
         );
@@ -352,7 +356,7 @@ public class LootHudPlugin extends Plugin
 
             cacheItemName(itemId);
 
-            log.info(
+            log.debug(
                     "Item: {} | Received: {} | Total: {}",
                     getTrackedItemName(itemId),
                     quantity,
@@ -360,7 +364,7 @@ public class LootHudPlugin extends Plugin
             );
         }
 
-        log.info(
+        log.debug(
                 "LIVE UPDATE: {} | Total KC: {}",
                 npcName,
                 kc
@@ -396,8 +400,18 @@ public class LootHudPlugin extends Plugin
     {
         return ImageUtil.loadImageResource(
                 LootHudPlugin.class,
-                "/icon.png"
+                "/loot_hud_icon.png"
         );
+    }
+
+    net.runelite.client.util.Filepath imageDirectory()throws IOException
+    {
+        return getPluginDirectory();
+    }
+
+    boolean isImagePanelActive(LootPanel panel)
+    {
+        return active && lootPanel == panel;
     }
 
     public int getKillCount(String npcName)

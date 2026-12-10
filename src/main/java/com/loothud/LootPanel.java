@@ -7,7 +7,7 @@ import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.Insets;
 import java.awt.image.BufferedImage;
-import java.io.File;
+import net.runelite.client.util.Filepath;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -20,7 +20,6 @@ import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
-import javax.swing.filechooser.FileNameExtensionFilter;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.game.ItemManager;
 import net.runelite.client.ui.PluginPanel;
@@ -445,36 +444,13 @@ public class LootPanel extends PluginPanel
             }
         });
 
-        browseImage.addActionListener(e ->
-        {
-            JFileChooser chooser =
-                    new JFileChooser();
-
-            chooser.setFileFilter(
-                    new FileNameExtensionFilter(
-                            "PNG Images", "png"
-                    )
-            );
-
-            int result =
-                    chooser.showOpenDialog(this);
-
-            if (result
-                    == JFileChooser.APPROVE_OPTION)
-            {
-                File file =
-                        chooser.getSelectedFile();
-
-                configManager.setConfiguration(
-                        GROUP,
-                        "npcImagePath",
-                        file.getAbsolutePath()
-                );
-
-                saveNpcSettings();
-                refresh();
-            }
-        });
+        browseImage.addActionListener(e -> chooseImage(false));
+        JButton browseBackground = new JButton("Browse Background");
+        JButton clearBackground = new JButton("Clear Background");
+        customizationPanel.add(browseBackground);
+        customizationPanel.add(clearBackground);
+        browseBackground.addActionListener(e -> chooseImage(true));
+        clearBackground.addActionListener(e -> configManager.setConfiguration(GROUP, "backgroundPath", ""));
 
         clearImage.addActionListener(e ->
         {
@@ -547,6 +523,47 @@ public class LootPanel extends PluginPanel
         });
 
         refresh();
+    }
+
+    private void chooseImage(boolean background)
+    {
+        List<Filepath> files = new Filepath.Chooser()
+                .setIsOpen().setAcceptsFiles()
+                .addExtensionFilter("PNG Images", "png")
+                .showDialog(this);
+        if (files == null || files.isEmpty()) return;
+        String profile = currentProfile;
+        String npc = currentNpc;
+        new SwingWorker<String, Void>()
+        {
+            @Override
+            protected String doInBackground() throws Exception
+            {
+                return LootImages.importImage(files.get(0), plugin.imageDirectory(), background);
+            }
+
+            @Override
+            protected void done()
+            {
+                try
+                {
+                    String name = get();
+                    if (!plugin.isImagePanelActive(LootPanel.this)) return;
+                    if (!background && (!java.util.Objects.equals(profile, currentProfile)
+                            || !java.util.Objects.equals(npc, currentNpc))) return;
+                    configManager.setConfiguration(GROUP, background ? "backgroundPath" : "npcImagePath", name);
+                    if (!background) saveNpcSettings();
+                    refresh();
+                }
+                catch (Exception ex)
+                {
+                    if (plugin.isImagePanelActive(LootPanel.this))
+                        JOptionPane.showMessageDialog(LootPanel.this,
+                                "Choose a valid PNG within " + (background ? "2048 x 512" : "512 x 512") + " pixels and 4 MB.",
+                                "Image not loaded", JOptionPane.WARNING_MESSAGE);
+                }
+            }
+        }.execute();
     }
 
     private void selectNpc(String npc)
@@ -918,7 +935,7 @@ public class LootPanel extends PluginPanel
             imageLabel.setText(
                     path.isEmpty()
                             ? "No custom image"
-                            : new File(path).getName()
+                            : path.substring(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1)
             );
 
             imageLabel.setToolTipText(path);

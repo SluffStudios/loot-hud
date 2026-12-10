@@ -9,8 +9,9 @@ import java.awt.RenderingHints;
 import java.awt.Shape;
 import java.awt.font.GlyphVector;
 import java.awt.image.BufferedImage;
-import java.io.File;
-import javax.imageio.ImageIO;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import javax.inject.Inject;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.client.game.ItemManager;
@@ -26,11 +27,15 @@ public class LootOverlay extends Overlay
 
     private LootHudPlugin plugin;
 
-    private BufferedImage backgroundImage;
-    private String lastImagePath = null;
-
-    private BufferedImage npcImage;
-    private String lastNpcImagePath = null;
+    private volatile BufferedImage backgroundImage;
+    private volatile BufferedImage npcImage;
+    private String lastImagePath;
+    private String lastNpcImagePath;
+    private ExecutorService imageExecutor;
+    private Future<?> backgroundTask;
+    private Future<?> npcTask;
+    private long backgroundGeneration;
+    private long npcGeneration;
 
     @Inject
     public LootOverlay(
@@ -49,105 +54,63 @@ public class LootOverlay extends Overlay
         this.plugin = plugin;
     }
 
-    private void loadBackground()
+    public synchronized void startImages()
     {
-        String path = config.backgroundPath()
-                .trim()
-                .replace("\"", "");
+        imageExecutor = Executors.newSingleThreadExecutor();
+        lastImagePath = null;
+        lastNpcImagePath = null;
+    }
 
-        if (path.equals(lastImagePath))
-        {
-            return;
-        }
-
-        lastImagePath = path;
+    public synchronized void stopImages()
+    {
+        backgroundGeneration++;
+        npcGeneration++;
+        if (backgroundTask != null) backgroundTask.cancel(true);
+        if (npcTask != null) npcTask.cancel(true);
+        if (imageExecutor != null) imageExecutor.shutdownNow();
+        imageExecutor = null;
         backgroundImage = null;
+        npcImage = null;
+    }
 
-        if (path.isEmpty())
+    private synchronized void requestImages()
+    {
+        if (imageExecutor == null) return;
+        String bg = config.backgroundPath();
+        String npc = config.npcImagePath();
+        if (!bg.equals(lastImagePath))
         {
-            return;
+            lastImagePath = bg;
+            backgroundImage = null;
+            long generation = ++backgroundGeneration;
+            if (backgroundTask != null) backgroundTask.cancel(true);
+            if (!bg.isEmpty()) backgroundTask = imageExecutor.submit(() -> loadImage(bg, true, generation));
         }
-
-        try
+        if (!npc.equals(lastNpcImagePath))
         {
-            File file = new File(path);
-
-            if (!file.isFile())
-            {
-                log.error(
-                        "Background file not found: {}",
-                        path
-                );
-                return;
-            }
-
-            backgroundImage = ImageIO.read(file);
-
-            if (backgroundImage == null)
-            {
-                log.error(
-                        "Invalid background image: {}",
-                        path
-                );
-            }
-        }
-        catch (Exception e)
-        {
-            log.error(
-                    "Unable to load background image",
-                    e
-            );
+            lastNpcImagePath = npc;
+            npcImage = null;
+            long generation = ++npcGeneration;
+            if (npcTask != null) npcTask.cancel(true);
+            if (!npc.isEmpty()) npcTask = imageExecutor.submit(() -> loadImage(npc, false, generation));
         }
     }
 
-    private void loadNpcImage()
+    private void loadImage(String name, boolean background, long generation)
     {
-        String path = config.npcImagePath()
-                .trim()
-                .replace("\"", "");
-
-        if (path.equals(lastNpcImagePath))
-        {
-            return;
-        }
-
-        lastNpcImagePath = path;
-        npcImage = null;
-
-        if (path.isEmpty())
-        {
-            return;
-        }
-
+        BufferedImage image = null;
         try
         {
-            File file = new File(path);
-
-            if (!file.isFile())
-            {
-                log.error(
-                        "NPC image not found: {}",
-                        path
-                );
-                return;
-            }
-
-            npcImage = ImageIO.read(file);
-
-            if (npcImage == null)
-            {
-                log.error(
-                        "Invalid NPC image: {}",
-                        path
-                );
-            }
+            image = LootImages.read(plugin.imageDirectory().joinSegment(name), background);
         }
         catch (Exception e)
         {
-            log.error(
-                    "Unable to load NPC image",
-                    e
-            );
+            log.debug("Unable to load custom image; select it again using Browse", e);
+        }
+        synchronized (this)
+        {
+            if (background && generation == backgroundGeneration) backgroundImage = image;
+            if (!background && generation == npcGeneration) npcImage = image;
         }
     }
 
@@ -221,8 +184,9 @@ public class LootOverlay extends Overlay
         int width = config.overlayWidth();
         int height = config.overlayHeight();
 
-        loadBackground();
-        loadNpcImage();
+        requestImages();
+        BufferedImage backgroundImage = this.backgroundImage;
+        BufferedImage npcImage = this.npcImage;
 
         Graphics2D g =
                 (Graphics2D) graphics.create();
