@@ -79,7 +79,8 @@ public interface LootHudConfig extends Config
             keyName = "trackedNpc",
             name = "Tracked NPC",
             description = "Name of the NPC to track",
-            position = 6
+            position = 6,
+            hidden = true
     )
     default String trackedNpc()
     {
@@ -90,7 +91,8 @@ public interface LootHudConfig extends Config
             keyName = "trackedItems",
             name = "Tracked Items",
             description = "Item IDs separated by commas",
-            position = 7
+            position = 7,
+            hidden = true
     )
     default String trackedItems()
     {
@@ -210,4 +212,23 @@ public interface LootHudConfig extends Config
     {
         return 1;
     }
+    @ConfigItem(keyName="dropProbability", name="Drop probability", description="Show selected drop probability trackers", position=25)
+    default boolean dropProbability() { return false; }
+    @ConfigItem(keyName="dynamicProbabilityColors", name="Dynamic Probability Colors", description="Color probability text by cumulative drop chance", position=26)
+    default boolean dynamicProbabilityColors() { return true; }
+    public enum BackgroundStyle { MODERN, CLASSIC, TRANSPARENT }
+    @ConfigItem(keyName="backgroundStyle", name="Background Style", description="Style when no custom image is selected", position=18)
+    default BackgroundStyle backgroundStyle() { return BackgroundStyle.MODERN; }
+    @ConfigItem(keyName="autoSwitch", name="Auto-switch NPC", description="Switch to the NPC you attack", position=19)
+    default boolean autoSwitch() { return false; }
+    @ConfigItem(keyName="unnote", name="Unnote items", description="Display noted items as unnoted", position=20)
+    default boolean unnote() { return false; }
+    @ConfigItem(keyName="combineDoses", name="Combine potion doses", description="Add selectable combined potion entries", position=21)
+    default boolean combineDoses() { return false; }
+    @ConfigItem(keyName="fullPotionsOnly", name="Only show full potions", description="Hide leftover doses in combined HUD entries", position=24)
+    default boolean fullPotionsOnly() { return true; }
+    @ConfigItem(keyName="maxStacks", name="Show max stacks", description="Use maximum stack sprite", position=22)
+    default boolean maxStacks() { return false; }
+    @ConfigItem(keyName="independentKc", name="Independent KC", description="Track player-associated NPC deaths separately", position=23)
+    default boolean independentKc() { return false; }
 }

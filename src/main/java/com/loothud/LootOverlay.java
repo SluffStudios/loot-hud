@@ -1,6 +1,7 @@
 package com.loothud;
 
 import java.awt.BasicStroke;
+import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.Graphics2D;
 import java.awt.Font;
@@ -121,6 +122,11 @@ public class LootOverlay extends Overlay
             int x,
             int y)
     {
+        drawStyledText(graphics, text, x, y, config.textColor());
+    }
+
+    private void drawStyledText(Graphics2D graphics, String text, int x, int y, Color color)
+    {
         int thickness = Math.max(
                 1,
                 Math.min(4, config.effectThickness())
@@ -163,12 +169,12 @@ public class LootOverlay extends Overlay
 
                 g.draw(outline);
 
-                g.setColor(config.textColor());
+                g.setColor(color);
                 g.fill(outline);
             }
             else
             {
-                g.setColor(config.textColor());
+                g.setColor(color);
                 g.drawString(text, x, y);
             }
         }
@@ -176,6 +182,37 @@ public class LootOverlay extends Overlay
         {
             g.dispose();
         }
+    }
+
+    private static final double[] PROBABILITY_STOPS = {0, 50, 63, 86, 99, 100};
+    private static final Color[] PROBABILITY_COLORS = {
+            new Color(53, 204, 69), new Color(244, 208, 63),
+            new Color(255, 152, 31), new Color(255, 64, 64),
+            new Color(196, 90, 255), new Color(196, 90, 255)
+    };
+
+    private Color probabilityColor(String text)
+    {
+        if (!config.dynamicProbabilityColors()) return config.textColor();
+        if ("N/A".equals(text)) return Color.GRAY;
+        double value;
+        try { value = Double.parseDouble(text.replace("%", "")); }
+        catch (NumberFormatException e) { return Color.GRAY; }
+        if (!Double.isFinite(value)) return Color.GRAY;
+        value = Math.max(0, Math.min(100, value));
+        for (int i = 1; i < PROBABILITY_STOPS.length; i++)
+        {
+            if (value <= PROBABILITY_STOPS[i])
+            {
+                double t = (value - PROBABILITY_STOPS[i - 1]) /
+                        (PROBABILITY_STOPS[i] - PROBABILITY_STOPS[i - 1]);
+                Color a = PROBABILITY_COLORS[i - 1], b = PROBABILITY_COLORS[i];
+                return new Color((int) Math.round(a.getRed() + t * (b.getRed() - a.getRed())),
+                        (int) Math.round(a.getGreen() + t * (b.getGreen() - a.getGreen())),
+                        (int) Math.round(a.getBlue() + t * (b.getBlue() - a.getBlue())));
+            }
+        }
+        return PROBABILITY_COLORS[PROBABILITY_COLORS.length - 1];
     }
 
     @Override
@@ -195,8 +232,17 @@ public class LootOverlay extends Overlay
         {
             g.clipRect(0, 0, width, height);
 
-            g.setColor(config.backgroundColor());
-            g.fillRect(0, 0, width, height);
+            if (backgroundImage == null && config.backgroundStyle() == LootHudConfig.BackgroundStyle.MODERN) {
+                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g.setPaint(new java.awt.GradientPaint(0,0,config.backgroundColor().brighter(),0,height,config.backgroundColor().darker()));
+                g.fillRoundRect(0,0,width,height,12,12);
+                g.setColor(new java.awt.Color(100,100,100));
+                g.drawRoundRect(0,0,width-1,height-1,12,12);
+                g.setColor(new java.awt.Color(255,152,31));
+                g.fillRoundRect(2,5,3,height-10,3,3);
+            } else if (backgroundImage == null && config.backgroundStyle() == LootHudConfig.BackgroundStyle.CLASSIC) {
+                g.setColor(config.backgroundColor()); g.fillRect(0,0,width,height);
+            }
 
             if (backgroundImage != null)
             {
@@ -322,9 +368,34 @@ public class LootOverlay extends Overlay
 
             int iconY = (height - iconSize) / 2;
 
+            // Measure the right-hand section before drawing ordinary loot.
+            java.util.List<LootHudPlugin.ProbabilityDrop> probabilityEntries = new java.util.ArrayList<>();
+            java.util.List<String> probabilityTexts = new java.util.ArrayList<>();
+            int rightEdge = width - 8 - effectPadding;
+            int probabilityWidth = 0;
+            int spacing = config.itemSpacing();
+            int dividerGap = 8;
+            if (config.dropProbability())
+            {
+                for (LootHudPlugin.ProbabilityDrop drop : plugin.probabilityDrops(npcName))
+                {
+                    if (!drop.enabled) continue;
+                    String text = plugin.probabilityText(npcName, drop);
+                    int entryWidth = iconSize + 4 + effectPadding + metrics.stringWidth(text);
+                    int extra = entryWidth + (probabilityEntries.isEmpty() ? 0 : spacing + effectPadding);
+                    if (rightEdge - probabilityWidth - extra - dividerGap * 2 - 1 < x) break;
+                    probabilityEntries.add(drop);
+                    probabilityTexts.add(text);
+                    probabilityWidth += extra;
+                }
+            }
+            int probabilityStart = rightEdge - probabilityWidth;
+            int lootLimit = probabilityEntries.isEmpty() ? width : probabilityStart - dividerGap * 2 - 1;
+
             String[] itemIds =
                     config.trackedItems().split(",");
 
+            java.util.List<Integer> selected = new java.util.ArrayList<>();
             for (String idText : itemIds)
             {
                 int itemId;
@@ -340,32 +411,32 @@ public class LootOverlay extends Overlay
                     continue;
                 }
 
-                if (itemId <= 0)
+                if (itemId == 0 || itemId == Integer.MIN_VALUE)
                 {
                     continue;
                 }
 
-                long quantity =
-                        plugin.getItemQuantity(
-                                npcName,
-                                itemId
-                        );
+                if (!selected.contains(itemId)) selected.add(itemId);
+            }
+            for (LootHudPlugin.DisplayItem entry : plugin.displayLoot(npcName, selected)) {
+                int itemId = entry.id;
+                long quantity = entry.quantity;
 
                 String quantityText =
-                        String.format("%,d", quantity);
+                        plugin.formatQuantity(itemId, quantity);
 
                 int requiredWidth = iconSize
                         + 4
                         + metrics.stringWidth(quantityText)
                         + effectPadding * 2;
 
-                if (x + requiredWidth > width)
+                if (x + requiredWidth > lootLimit)
                 {
                     break;
                 }
 
                 BufferedImage itemImage =
-                        itemManager.getImage(itemId);
+                        itemManager.getImage(itemId, config.maxStacks() ? Integer.MAX_VALUE : 1, false);
 
                 if (itemImage != null)
                 {
@@ -393,6 +464,23 @@ public class LootOverlay extends Overlay
                         + effectPadding;
             }
 
+            if (!probabilityEntries.isEmpty())
+            {
+                int dividerX = probabilityStart - dividerGap;
+                g.setColor(new Color(130, 130, 130, 180));
+                g.drawLine(dividerX, 5, dividerX, height - 6);
+                int px = probabilityStart;
+                for (int i = 0; i < probabilityEntries.size(); i++)
+                {
+                    LootHudPlugin.ProbabilityDrop drop = probabilityEntries.get(i);
+                    String text = probabilityTexts.get(i);
+                    BufferedImage image = itemManager.getImage(drop.id);
+                    if (image != null) g.drawImage(image, px, iconY, iconSize, iconSize, null);
+                    px += iconSize + 4 + effectPadding;
+                    drawStyledText(g, text, px, textY, probabilityColor(text));
+                    px += metrics.stringWidth(text) + spacing + effectPadding;
+                }
+            }
             return new Dimension(width, height);
         }
         finally

@@ -77,10 +77,22 @@ public class LootPanel extends PluginPanel
     private final JPanel customizationPanel =
             new JPanel();
 
+    private final JPanel probabilityPanel = new JPanel();
     private final JPanel itemList =
             new JPanel();
 
+    private final JComboBox<String> favorites = new JComboBox<>();
+    private final JButton favoriteButton = new JButton("Add favorite");
     private boolean refreshing = false;
+    private Set<String> favoriteNames() {
+        Set<String> names = new TreeSet<>();
+        if (currentProfile != null) {
+            String value = configManager.getConfiguration(GROUP,"favorites_"+currentProfile);
+            if (value != null && !value.isEmpty()) Collections.addAll(names,value.split("\\|"));
+        }
+        return names;
+    }
+
 
     private String currentNpc;
     private String currentProfile;
@@ -155,6 +167,31 @@ public class LootPanel extends PluginPanel
         npcSelector.setAlignmentX(LEFT_ALIGNMENT);
 
         content.add(npcSelector);
+        favorites.setMaximumSize(new Dimension(Integer.MAX_VALUE,28));
+        favorites.setAlignmentX(LEFT_ALIGNMENT);
+        content.add(new JLabel("Favorite NPCs"));
+        content.add(favorites);
+        content.add(favoriteButton);
+        favoriteButton.addActionListener(e -> {
+            if (currentProfile == null) return;
+            Set<String> names = favoriteNames();
+            String npc = config.trackedNpc();
+            if (!names.remove(npc)) names.add(npc);
+            configManager.setConfiguration(GROUP,"favorites_"+currentProfile,String.join("|",names));
+            refresh();
+        });
+        favorites.addActionListener(e -> { if (!refreshing && favorites.getSelectedItem()!=null) selectNpc((String)favorites.getSelectedItem()); });
+        JButton editKc = new JButton("Edit KC");
+        JButton resetKc = new JButton("Reset KC to Loot Tracker");
+        content.add(editKc); content.add(resetKc);
+        editKc.addActionListener(e -> {
+            if (!config.independentKc()) { JOptionPane.showMessageDialog(this,"Enable Independent KC in settings first."); return; }
+            String value = JOptionPane.showInputDialog(this,"Actual kill count",plugin.getKillCount(config.trackedNpc()));
+            if (value == null) return;
+            try { int count = Integer.parseInt(value.trim()); if(count<0) throw new NumberFormatException(); plugin.setKillCount(config.trackedNpc(),count); }
+            catch(NumberFormatException ex) { JOptionPane.showMessageDialog(this,"Enter a non-negative whole number."); }
+        });
+        resetKc.addActionListener(e -> { if(JOptionPane.showConfirmDialog(this,"Reset independent KC?","Reset KC",JOptionPane.YES_NO_OPTION)==JOptionPane.YES_OPTION) plugin.setKillCount(config.trackedNpc(),null); });
         content.add(Box.createVerticalStrut(10));
 
         // NPC summary card
@@ -386,6 +423,9 @@ public class LootPanel extends PluginPanel
         itemList.setAlignmentX(LEFT_ALIGNMENT);
 
         content.add(itemList);
+        probabilityPanel.setLayout(new BoxLayout(probabilityPanel, BoxLayout.Y_AXIS));
+        probabilityPanel.setAlignmentX(LEFT_ALIGNMENT);
+        content.add(probabilityPanel);
 
         add(content, BorderLayout.NORTH);
 
@@ -566,7 +606,7 @@ public class LootPanel extends PluginPanel
         }.execute();
     }
 
-    private void selectNpc(String npc)
+    void selectNpc(String npc)
     {
         if (npc == null)
         {
@@ -793,7 +833,7 @@ public class LootPanel extends PluginPanel
                         value.trim()
                 );
 
-                if (id > 0
+                if (id != 0 && id != Integer.MIN_VALUE
                         && !selected.contains(id))
                 {
                     selected.add(id);
@@ -873,6 +913,82 @@ public class LootPanel extends PluginPanel
         return button;
     }
 
+    private void refreshProbability(String npc) {
+        probabilityPanel.removeAll();
+        probabilityPanel.setVisible(config.dropProbability() && currentProfile != null);
+        if (!probabilityPanel.isVisible()) return;
+        probabilityPanel.add(new JLabel("Drop probability"));
+        JButton add = new JButton("Add tracked drop");
+        add.addActionListener(e -> editProbability(npc, null));
+        probabilityPanel.add(add);
+        List<LootHudPlugin.ProbabilityDrop> entries = plugin.probabilityDrops(npc);
+        for (int i=0; i<entries.size(); i++) {
+            final int index=i;
+            LootHudPlugin.ProbabilityDrop d=entries.get(i);
+            JPanel row = new JPanel(new BorderLayout());
+            JCheckBox enabled = new JCheckBox(d.name, d.enabled);
+            enabled.setToolTipText("Last received: " + plugin.lastReceived(npc,d.id));
+            enabled.addActionListener(e -> { d.enabled=enabled.isSelected(); plugin.saveProbabilityDrops(npc,entries); });
+            row.add(enabled,BorderLayout.NORTH);
+            JLabel value = new JLabel(plugin.probabilityText(npc,d) + " · 1/" + d.rate + (d.since ? " · Dry" : " · Total"));
+            JPanel info = new JPanel();
+            info.setLayout(new BoxLayout(info, BoxLayout.Y_AXIS));
+            value.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 12));
+            enabled.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 12));
+            info.add(value);
+            JLabel last = new JLabel("Last drop: " + plugin.lastReceived(npc, d.id));
+            JLabel dry = new JLabel("Kills since: " + plugin.killsSinceLastDrop(npc, d.id));
+            for (JLabel label : new JLabel[]{last, dry}) {
+                label.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 11));
+                label.setForeground(new Color(200, 200, 200));
+                info.add(label);
+            }
+            row.add(info,BorderLayout.CENTER);
+            JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT,2,0));
+            JButton edit = new JButton("Edit"), remove = new JButton("×"), up = new JButton("↑"), down = new JButton("↓");
+            edit.addActionListener(e -> editProbability(npc,d));
+            remove.addActionListener(e -> { entries.remove(index); plugin.saveProbabilityDrops(npc,entries); });
+            up.setEnabled(i>0); down.setEnabled(i+1<entries.size());
+            up.addActionListener(e -> { Collections.swap(entries,index,index-1); plugin.saveProbabilityDrops(npc,entries); });
+            down.addActionListener(e -> { Collections.swap(entries,index,index+1); plugin.saveProbabilityDrops(npc,entries); });
+            buttons.add(edit); buttons.add(remove); buttons.add(up); buttons.add(down);
+            row.add(buttons,BorderLayout.SOUTH); probabilityPanel.add(row);
+        }
+        probabilityPanel.revalidate(); probabilityPanel.repaint();
+    }
+    private void editProbability(String npc, LootHudPlugin.ProbabilityDrop existing) {
+        String profile = currentProfile;
+        int id;
+        String name;
+        if (existing == null) {
+            String query = JOptionPane.showInputDialog(this,"Search item name");
+            if (query == null || query.trim().isEmpty()) return;
+            java.util.List<net.runelite.http.api.item.ItemPrice> results = itemManager.search(query.trim());
+            if (results == null || results.isEmpty()) { JOptionPane.showMessageDialog(this,"No items found."); return; }
+            String[] options = results.stream().limit(100).map(r -> r.getName()+" ["+r.getId()+"]").toArray(String[]::new);
+            String choice = (String) JOptionPane.showInputDialog(this,"Choose item","Track drop",JOptionPane.PLAIN_MESSAGE,null,options,options[0]);
+            if (choice == null) return;
+            int selected = java.util.Arrays.asList(options).indexOf(choice);
+            id=results.get(selected).getId(); name=results.get(selected).getName();
+        } else { id=existing.id; name=existing.name; }
+        JTextField rate = new JTextField(existing == null ? "10000" : Double.toString(existing.rate));
+        JComboBox<String> mode = new JComboBox<>(new String[]{"Total KC","Since last drop"});
+        if (existing != null && existing.since) mode.setSelectedIndex(1);
+        JPanel form = new JPanel(new java.awt.GridLayout(0,1));
+        form.add(new JLabel("Drop rate (1 in X)")); form.add(rate); form.add(mode);
+        if (JOptionPane.showConfirmDialog(this,form,name,JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION) return;
+        try {
+            double r=Double.parseDouble(rate.getText().trim());
+            if (!Double.isFinite(r) || r<1) throw new NumberFormatException();
+            if (!java.util.Objects.equals(profile,configManager.getRSProfileKey())) return;
+            List<LootHudPlugin.ProbabilityDrop> entries=plugin.probabilityDrops(npc);
+            LootHudPlugin.ProbabilityDrop replacement=new LootHudPlugin.ProbabilityDrop(id,name,r,mode.getSelectedIndex()==1,existing==null || existing.enabled);
+            int index=-1;
+            for (int i=0;i<entries.size();i++) if(entries.get(i).id==id) {index=i;break;}
+            if(index<0) entries.add(replacement); else entries.set(index,replacement);
+            plugin.saveProbabilityDrops(npc,entries);
+        } catch(NumberFormatException ex) { JOptionPane.showMessageDialog(this,"Enter a finite drop rate of at least 1."); }
+    }
     public void refresh()
     {
         refreshing = true;
@@ -921,7 +1037,12 @@ public class LootPanel extends PluginPanel
 
             filterNpcList();
 
+            favorites.removeAllItems();
+            for (String name : favoriteNames()) favorites.addItem(name);
+            favorites.setSelectedItem(favoriteNames().contains(npc) ? npc : null);
+            favoriteButton.setText(favoriteNames().contains(npc) ? "Remove favorite" : "Add favorite");
             npcNameLabel.setText(npc);
+            refreshProbability(npc);
 
             kcLabel.setText(
                     String.format(
@@ -957,7 +1078,7 @@ public class LootPanel extends PluginPanel
             itemList.removeAll();
 
             Map<Integer, Long> items =
-                    plugin.getLootTotals(npc);
+                    plugin.sidebarLoot(npc);
 
             List<Integer> selected =
                     getSelectedItems();
@@ -1028,7 +1149,7 @@ public class LootPanel extends PluginPanel
                         new JLabel();
 
                 BufferedImage image =
-                        itemManager.getImage(itemId);
+                        itemManager.getImage(Math.abs(itemId), config.maxStacks() ? Integer.MAX_VALUE : 1, false);
 
                 if (image != null)
                 {
@@ -1063,16 +1184,13 @@ public class LootPanel extends PluginPanel
                 );
 
                 String itemName =
-                        plugin.getTrackedItemName(
-                                itemId
-                        );
+                        plugin.sidebarName(itemId);
 
                 JLabel nameLabel =
                         new JLabel(itemName);
 
                 nameLabel.setFont(
-                        nameLabel.getFont()
-                                .deriveFont(11f)
+                        new Font(Font.SANS_SERIF, Font.BOLD, 12)
                 );
 
                 nameLabel.setToolTipText(
@@ -1081,10 +1199,7 @@ public class LootPanel extends PluginPanel
 
                 JLabel quantityLabel =
                         new JLabel(
-                                String.format(
-                                        "%,d",
-                                        quantity
-                                )
+                                plugin.sidebarQuantity(npc, itemId, quantity)
                         );
 
                 quantityLabel.setForeground(
@@ -1092,15 +1207,16 @@ public class LootPanel extends PluginPanel
                 );
 
                 quantityLabel.setFont(
-                        quantityLabel.getFont()
-                                .deriveFont(
-                                        Font.BOLD,
-                                        12f
-                                )
+                        new Font(Font.SANS_SERIF, Font.BOLD, 12)
                 );
 
                 details.add(nameLabel);
                 details.add(quantityLabel);
+                JLabel lastLabel = new JLabel("Last drop: " + plugin.lastReceived(npc, itemId));
+                lastLabel.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 11));
+                lastLabel.setForeground(new Color(200, 200, 200));
+                details.add(lastLabel);
+                row.setToolTipText(lastLabel.getText());
 
                 JButton up = createArrowButton(
                         "\u2191",
@@ -1164,7 +1280,7 @@ public class LootPanel extends PluginPanel
                 row.setMaximumSize(
                         new Dimension(
                                 Integer.MAX_VALUE,
-                                44
+                                Math.max(60, row.getPreferredSize().height)
                         )
                 );
 
