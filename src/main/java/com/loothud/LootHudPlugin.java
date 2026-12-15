@@ -105,6 +105,30 @@ public class LootHudPlugin extends Plugin
         long[] drops;
     }
 
+    // Read cache item definitions on the client thread, not Swing's EDT.
+    void searchProbabilityItems(String query, java.util.function.Consumer<java.util.List<Map.Entry<Integer, String>>> callback)
+    {
+        String needle = query.toLowerCase(java.util.Locale.ROOT);
+        clientThread.invokeLater(() -> {
+            if (!active || client.getGameState() != GameState.LOGGED_IN) {
+                SwingUtilities.invokeLater(() -> callback.accept(Collections.emptyList()));
+                return;
+            }
+            java.util.List<Map.Entry<Integer, String>> results = new java.util.ArrayList<>();
+            int count = client.getItemCount();
+            for (int id = 0; id < count; id++) {
+                ItemComposition item = itemManager.getItemComposition(id);
+                if (item == null || item.getNote() != -1 || item.getPlaceholderTemplateId() != -1) continue;
+                String name = item.getName();
+                if (name == null || name.equalsIgnoreCase("null") || !name.toLowerCase(java.util.Locale.ROOT).contains(needle)) continue;
+                results.add(new java.util.AbstractMap.SimpleImmutableEntry<>(id, name));
+            }
+            results.sort(java.util.Comparator.<Map.Entry<Integer, String>>comparingInt(e -> e.getValue().equalsIgnoreCase(query) ? 0 : 1)
+                    .thenComparing(Map.Entry::getValue, String.CASE_INSENSITIVE_ORDER).thenComparingInt(Map.Entry::getKey));
+            SwingUtilities.invokeLater(() -> callback.accept(results));
+        });
+    }
+
     @Override
     protected void startUp() throws Exception
     {

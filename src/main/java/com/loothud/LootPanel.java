@@ -958,19 +958,28 @@ public class LootPanel extends PluginPanel
     }
     private void editProbability(String npc, LootHudPlugin.ProbabilityDrop existing) {
         String profile = currentProfile;
-        int id;
-        String name;
-        if (existing == null) {
-            String query = JOptionPane.showInputDialog(this,"Search item name");
-            if (query == null || query.trim().isEmpty()) return;
-            java.util.List<net.runelite.http.api.item.ItemPrice> results = itemManager.search(query.trim());
-            if (results == null || results.isEmpty()) { JOptionPane.showMessageDialog(this,"No items found."); return; }
-            String[] options = results.stream().limit(100).map(r -> r.getName()+" ["+r.getId()+"]").toArray(String[]::new);
-            String choice = (String) JOptionPane.showInputDialog(this,"Choose item","Track drop",JOptionPane.PLAIN_MESSAGE,null,options,options[0]);
+        if (existing != null) {
+            showProbabilityForm(npc, existing, profile, existing.id, existing.name);
+            return;
+        }
+        String query = JOptionPane.showInputDialog(this, "Search item name");
+        if (query == null || query.trim().isEmpty()) return;
+        plugin.searchProbabilityItems(query.trim(), results -> {
+            if (!plugin.isImagePanelActive(this) || !java.util.Objects.equals(profile, currentProfile)
+                    || !java.util.Objects.equals(profile, configManager.getRSProfileKey())
+                    || !java.util.Objects.equals(npc, currentNpc)) return;
+            if (results.isEmpty()) { JOptionPane.showMessageDialog(this, "No items found. Try a more specific name."); return; }
+            String[] options = results.stream().limit(100).map(r -> r.getValue() + " [" + r.getKey() + "]").toArray(String[]::new);
+            String choice = (String) JOptionPane.showInputDialog(this, "Choose item", "Track drop", JOptionPane.PLAIN_MESSAGE, null, options, options[0]);
             if (choice == null) return;
             int selected = java.util.Arrays.asList(options).indexOf(choice);
-            id=results.get(selected).getId(); name=results.get(selected).getName();
-        } else { id=existing.id; name=existing.name; }
+            if (selected < 0) return;
+            Map.Entry<Integer, String> item = results.get(selected);
+            showProbabilityForm(npc, null, profile, item.getKey(), item.getValue());
+        });
+    }
+
+    private void showProbabilityForm(String npc, LootHudPlugin.ProbabilityDrop existing, String profile, int id, String name) {
         JTextField rate = new JTextField(existing == null ? "10000" : Double.toString(existing.rate));
         JComboBox<String> mode = new JComboBox<>(new String[]{"Total KC","Since last drop"});
         if (existing != null && existing.since) mode.setSelectedIndex(1);
@@ -980,7 +989,7 @@ public class LootPanel extends PluginPanel
         try {
             double r=Double.parseDouble(rate.getText().trim());
             if (!Double.isFinite(r) || r<1) throw new NumberFormatException();
-            if (!java.util.Objects.equals(profile,configManager.getRSProfileKey())) return;
+            if (!plugin.isImagePanelActive(this) || !java.util.Objects.equals(profile,configManager.getRSProfileKey()) || !java.util.Objects.equals(npc,currentNpc)) return;
             List<LootHudPlugin.ProbabilityDrop> entries=plugin.probabilityDrops(npc);
             LootHudPlugin.ProbabilityDrop replacement=new LootHudPlugin.ProbabilityDrop(id,name,r,mode.getSelectedIndex()==1,existing==null || existing.enabled);
             int index=-1;
